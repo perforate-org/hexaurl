@@ -26,9 +26,11 @@
 //! For additional information about encoding and decoding, see the documentation of the underlying [`HexaUrlCore`] struct.
 
 mod core;
+mod skeleton;
 #[cfg(feature = "pub-struct-core")]
 #[cfg_attr(docsrs, doc(cfg(feature = "pub-struct-core")))]
 pub use core::*;
+pub use skeleton::Skeleton;
 
 /// 8-byte HexaURL:
 /// Supports case-insensitive strings up to 10 characters in length.
