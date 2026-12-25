@@ -71,7 +71,7 @@ fn get_actor_by_hex(input: HexaUrl) -> Option<Principal> {
 
 #[query]
 fn get_actor_by_hex_string(input: String) -> Option<Principal> {
-    let key = HexaUrl::new_quick(&input).ok()?;
+    let key = HexaUrl::new(&input).ok()?;
     HEAP_ACTORS.with(|actors| actors.borrow().by_hex.get(&key).copied())
 }
 
@@ -87,7 +87,7 @@ fn get_actor_stable_by_hex(input: HexaUrl) -> Option<Principal> {
 
 #[query]
 fn get_actor_stable_by_hex_string(input: String) -> Option<Principal> {
-    let key = HexaUrl::new_quick(&input).ok()?;
+    let key = HexaUrl::new(&input).ok()?;
     STABLE_ACTORS_HEXAURL.with(|actors| actors.borrow().get(&key))
 }
 

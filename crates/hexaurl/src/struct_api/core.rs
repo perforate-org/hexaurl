@@ -1,250 +1,112 @@
-#[allow(unused_imports)]
-use super::{HexaUrl256, HexaUrl8};
 use crate::{
-    decode::{
-        decode, decode_core, decode_into, decode_into_with_config, decode_unchecked,
-        decode_unchecked_into, decode_with_config,
-    },
-    encode::{encode, encode_minimal_config, encode_quick, encode_unchecked, encode_with_config},
-    utils::len,
-    validate::validate_minimal_config,
     Error, MASK_FOUR_BITS, MASK_SIX_BITS, MASK_TWO_BITS,
+    decode::{decode_into, decode_unchecked, decode_unchecked_into},
+    encode::{encode, encode_unchecked},
+    utils::len,
 };
-use hexaurl_config::Config;
 use std::{fmt, str};
 
-/// A wrapper around a fixed-size byte array representing a HexaURL.
+/// A name, kept as its encoding in `N` bytes.
 ///
-/// ---
+/// Every value is a name, as [`validate`](crate::validate::validate()) defines it, and a name has
+/// one value: `==` on values is `==` on names, letter case aside. `Ord` is the order of the
+/// lowercase names.
 ///
-/// **Note:** This structure is typically accessed via the public type aliases [`HexaUrl8`] through [`HexaUrl256`],
-/// which correspond to internal types `HexaUrlCore<8, 10>` through `HexaUrlCore<256, 341>`. Due to current compile-time
-/// limitations—in which the encoded string length (S) is derived from the byte array size (N) using the formula S = N * 4 / 3—
-/// only predefined, valid (N, S) pairs are supported[^note].
-///
-/// The `HexaUrlCore` type can be made directly public with the `pub-struct-core` feature.
-///
-/// [^note]: The compiler currently cannot enforce this constraint, but once the [generic_const_exprs](https://github.com/rust-lang/rust/issues/76560) feature becomes stable, this limitation is expected to be relaxed.
-///
-/// ---
-///
-/// `HexaUrlCore` provides methods to encode strings into fixed-size byte representations and to decode them back
-/// into their case-insensitive original strings. It supports several encoding options:
-/// - Standard encoding with full validation
-/// - Custom validation with user-specified configuration
-/// - Quick validation for improved performance
-/// - Unchecked encoding for trusted input
-///
-/// The encoded bytes have a fixed size determined by the generic parameters.
+/// It is used through the aliases [`HexaUrl8`](super::HexaUrl8) to
+/// [`HexaUrl256`](super::HexaUrl256), and is public itself with the `pub-struct-core` feature.
 ///
 /// # Generic Parameters
 ///
-/// - `N`: The size of the internal byte array storage.
-/// - `S`: The maximum length of the encoded HexaURL string representation.
+/// - `N`: The number of bytes.
+/// - `S`: The most characters a name has, `N * 4 / 3`. The compiler cannot derive it until
+///   [generic_const_exprs](https://github.com/rust-lang/rust/issues/76560) is stable; decoding
+///   with another `S` does not compile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct HexaUrlCore<const N: usize, const S: usize>([u8; N]);
 
+// Without the feature the type is not public, and the lint does not look at it.
+#[cfg_attr(
+    feature = "pub-struct-core",
+    expect(
+        clippy::len_without_is_empty,
+        reason = "a name is never empty, so there is nothing to ask"
+    )
+)]
 impl<const N: usize, const S: usize> HexaUrlCore<N, S> {
-    /// Encodes the input string using the default validation rules and creates a new `HexaUrlCore`.
-    ///
-    /// This is the recommended method for encoding when full validation is desired.
-    ///
-    /// # Arguments
-    ///
-    /// - `input` - The string to be encoded.
+    /// Encodes a name. `TryFrom`, `FromStr` and deserialization do the same.
     ///
     /// # Errors
     ///
-    /// Returns an `Error` if:
-    /// - The input string does not satisfy the default validation rules.
-    /// - The encoded result exceeds the fixed size limits.
+    /// Returns an error if `input` is not a name; see
+    /// [`validate`](crate::validate::validate()).
     #[inline]
     pub fn new(input: &str) -> Result<Self, Error> {
-        Ok(Self(encode(input)?))
+        encode(input).map(Self)
     }
 
-    /// Encodes the input string using a custom validation configuration and creates a new `HexaUrlCore`.
-    ///
-    /// Use this method when fine-grained control over validation is needed.
-    ///
-    /// # Arguments
-    ///
-    /// - `input` - The string to be encoded.
-    /// - `config` - The custom validation configuration to use.
-    ///
-    /// # Errors
-    ///
-    /// Returns an `Error` if:
-    /// - The input fails validation according to the provided configuration.
-    /// - The encoded result exceeds the fixed size limits.
-    #[inline]
-    pub fn new_with_config(input: &str, config: &Config<N>) -> Result<Self, Error> {
-        Ok(Self(encode_with_config(input, config)?))
-    }
-
-    /// Encodes the input string with minimal validation and creates a new `HexaUrlCore`.
-    ///
-    /// This method uses minimal validation rules.
-    ///
-    /// # Arguments
-    ///
-    /// - `input` - The string to be encoded with minimal validation.
-    ///
-    /// # Errors
-    ///
-    /// Returns an `Error` if:
-    /// - The input does not pass the minimal validation.
-    /// - The encoded result exceeds the fixed size limits.
-    #[inline]
-    pub fn new_minimal_config(input: &str) -> Result<Self, Error> {
-        Ok(Self(encode_minimal_config(input)?))
-    }
-
-    /// Encodes the input string using quick validation checks and creates a new `HexaUrlCore`.
-    ///
-    /// This method provides better performance than full validation at the cost of reduced safety.
-    /// Use it only when temporary acceptance of potentially invalid encoding is acceptable.
-    ///
-    /// # Arguments
-    ///
-    /// - `input` - The string to be encoded.
-    ///
-    /// # Returns
-    ///
-    /// Returns a `HexaUrlCore` wrapped in `Result` if the quick validation checks pass.
-    #[inline(always)]
-    pub fn new_quick(input: &str) -> Result<Self, Error> {
-        Ok(Self(encode_quick(input)?))
-    }
-
-    /// Encodes the input string without any validation and creates a new `HexaUrlCore`.
+    /// Encodes a name without checking that it is one.
     ///
     /// # Safety
     ///
-    /// <div class="warning">The input string must be ASCII. Otherwise, it causes undefined behavior.</div>
-    ///
-    /// # Arguments
-    ///
-    /// - `input` - The string to be encoded without validation.
+    /// [`validate::<N>(input)`](crate::validate::validate()) must be `Ok`.
     #[inline(always)]
     pub unsafe fn new_unchecked(input: &str) -> Self {
+        // SAFETY: the caller upholds the same condition.
         Self(unsafe { encode_unchecked(input) })
     }
 
-    /// Decodes the `HexaUrlCore` back into a `String` using the default validation rules.
+    /// Takes the bytes of a name, as [`as_bytes`](Self::as_bytes) gives them.
     ///
     /// # Errors
     ///
-    /// Returns an `Error` if the decoded string fails the validation checks.
+    /// Returns an error if the bytes are not the encoding of a name. Bytes that only look like
+    /// one when decoded, with bits set after the end of the name, are refused too.
     #[inline]
-    pub fn decode(&self) -> Result<String, Error> {
-        decode::<N, S>(&self.0)
+    pub fn try_from_bytes(bytes: &[u8; N]) -> Result<Self, Error> {
+        decode_into::<N, S>(bytes, &mut [0; S])?;
+        Ok(Self(*bytes))
     }
 
-    /// Decodes the `HexaUrlCore` into a `String` using a custom validation configuration.
-    ///
-    /// # Arguments
-    ///
-    /// - `config` - The custom validation configuration to apply during decoding.
-    ///
-    /// # Errors
-    ///
-    /// Returns an `Error` if:
-    /// - Decoding fails according to the provided configuration.
-    /// - The decoded string is not valid UTF-8.
-    #[inline]
-    pub fn decode_with_config(&self, config: &Config<N>) -> Result<String, Error> {
-        decode_with_config::<N, S>(&self.0, config)
-    }
-
-    /// Decodes this value into a caller-provided buffer with default validation.
-    ///
-    /// Returns a borrowed string slice into `dst`, avoiding allocation in the decode path.
-    #[inline]
-    pub fn decode_into<'a>(&self, dst: &'a mut [u8; S]) -> Result<&'a str, Error> {
-        decode_into::<N, S>(&self.0, dst)
-    }
-
-    /// Decodes this value into a caller-provided buffer with custom validation configuration.
-    ///
-    /// Returns a borrowed string slice into `dst`, avoiding allocation in the decode path.
-    #[inline]
-    pub fn decode_into_with_config<'a>(
-        &self,
-        dst: &'a mut [u8; S],
-        config: &Config<N>,
-    ) -> Result<&'a str, Error> {
-        decode_into_with_config::<N, S>(&self.0, dst, config)
-    }
-
-    /// Decodes the `HexaUrlCore` into a `String` without performing any validation.
+    /// Takes the bytes of a name without checking them.
     ///
     /// # Safety
     ///
-    /// This method is unsafe because it bypasses validation. It should only be used with trusted data.
-    #[inline(always)]
-    pub fn decode_unchecked(&self) -> String {
+    /// The bytes must come from [`as_bytes`](Self::as_bytes) of a value of this size.
+    #[inline]
+    pub const unsafe fn from_bytes_unchecked(bytes: &[u8; N]) -> Self {
+        Self(*bytes)
+    }
+
+    /// Returns the name, in lowercase.
+    #[inline]
+    pub fn decode(&self) -> String {
         decode_unchecked::<N, S>(&self.0)
     }
 
-    /// Decodes this value into a caller-provided buffer without validation checks.
-    ///
-    /// Returns a borrowed string slice into `dst`, avoiding allocation in the decode path.
-    #[inline(always)]
-    pub fn decode_unchecked_into<'a>(&self, dst: &'a mut [u8; S]) -> &'a str {
+    /// Writes the name, in lowercase, into a caller's buffer, without allocating.
+    #[inline]
+    pub fn decode_into<'a>(&self, dst: &'a mut [u8; S]) -> &'a str {
         decode_unchecked_into::<N, S>(&self.0, dst)
     }
 
-    /// Returns a reference to the underlying byte array.
+    /// Returns the encoding.
     #[inline(always)]
     pub const fn as_bytes(&self) -> &[u8; N] {
         &self.0
     }
 
-    /// Attempts to create a `HexaUrlCore` from a raw byte slice.
-    ///
-    /// # Errors
-    ///
-    /// Returns an `Error` if:
-    /// - The bytes do not pass minimal validation.
-    /// - The decoded string is not valid UTF-8.
-    #[inline]
-    pub fn try_from_bytes(bytes: &[u8; N]) -> Result<Self, Error> {
-        let mut dst = [0; S];
-        let str = unsafe { str::from_utf8_unchecked(decode_core(bytes, &mut dst)) };
-        validate_minimal_config::<N>(str)?;
-
-        let mut arr = [0; N];
-        arr.copy_from_slice(bytes);
-        Ok(Self(arr))
-    }
-
-    /// Creates a new `HexaUrlCore` from a byte slice without any validation or bounds checking.
-    ///
-    /// # Safety
-    ///
-    /// The caller must ensure that bytes parameter is valid and correctly sized for the target type.
-    /// No validation is performed.
-    #[inline]
-    pub const unsafe fn from_slice(bytes: &[u8; N]) -> Self {
-        Self(*bytes)
-    }
-
-    /// Returns the maximum possible length of the encoded `HexaUrlCore` string.
+    /// Returns the most characters a name of this size has.
     #[inline(always)]
     pub const fn capacity() -> usize {
         S
     }
 
-    /// Returns the length of the encoded string representation.
+    /// Returns the number of characters of the name.
     ///
     /// O(log N)
     #[inline(always)]
     pub fn len(&self) -> usize {
-        let byte_len = self.byte_len();
-        if byte_len == 0 {
-            return 0;
-        }
+        let byte_len = len(&self.0);
 
         // Calculate base length from full 3-byte chunks
         let base_len = byte_len / 3 * 4;
@@ -253,82 +115,41 @@ impl<const N: usize, const S: usize> HexaUrlCore<N, S> {
         let remainder = byte_len % 3;
         let last_byte = self.0[byte_len - 1];
 
-        let len = match remainder {
-            0 => {
-                if (last_byte & MASK_SIX_BITS) == 0 {
-                    base_len - 1
-                } else {
-                    base_len
-                }
-            }
-            1 => {
-                if (last_byte & MASK_TWO_BITS) == 0 {
-                    base_len + 1
-                } else {
-                    base_len + 2
-                }
-            }
-            2 => {
-                if (last_byte & MASK_FOUR_BITS) == 0 {
-                    base_len + 2
-                } else {
-                    base_len + 3
-                }
-            }
-            _ => unreachable!(),
-        };
-
-        if len > S {
-            S
-        } else {
-            len
+        match remainder {
+            0 if last_byte & MASK_SIX_BITS == 0 => base_len - 1,
+            0 => base_len,
+            1 if last_byte & MASK_TWO_BITS == 0 => base_len + 1,
+            1 => base_len + 2,
+            _ if last_byte & MASK_FOUR_BITS == 0 => base_len + 2,
+            _ => base_len + 3,
         }
     }
 
-    /// Returns the length of the byte representation.
-    #[inline(always)]
-    fn byte_len(&self) -> usize {
-        len(&self.0)
-    }
-
-    /// Returns true if the encoded string representation is empty.
-    #[inline(always)]
-    pub const fn is_empty(&self) -> bool {
-        self.0[0] == 0
-    }
-}
-
-impl<const M: usize, const T: usize> HexaUrlCore<M, T> {
-    /// Converts an HexaUrlCore\<M\> to an HexaUrlCore\<N\>. If the length of the bytes being
-    /// converted is greater than N, the extra characters are ignored.
-    /// This operation produces a copy (non-destructive).
+    /// Returns the same name in `M` bytes.
     ///
-    /// # Example
+    /// # Errors
     ///
-    ///```ignore
-    ///  let s1: HexaUrlCore<8> = HexaUrlCore::new("abcdefg")?;
-    ///  let s2: HexaUrlCore<16> = s1.resize();
-    ///```
-    pub fn resize<const N: usize, const S: usize>(&self) -> HexaUrlCore<N, S> {
-        let byte_len = self.byte_len();
-        self.resize_core(byte_len)
-    }
-
-    /// Version of resize that does not allow string truncation due to length.
-    pub fn reallocate<const N: usize, const S: usize>(&self) -> Option<HexaUrlCore<N, S>> {
-        let byte_len = self.byte_len();
-        if byte_len <= N {
-            Some(self.resize_core(byte_len))
-        } else {
-            None
+    /// Returns [`Error::StringTooLong`] if the name does not fit.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use hexaurl::{Error, struct_api::{HexaUrl8, HexaUrl16}};
+    ///
+    /// let short = HexaUrl16::new("hello").unwrap();
+    /// assert_eq!(short.resize(), HexaUrl8::new("hello"));
+    ///
+    /// let long = HexaUrl16::new("hello-world").unwrap();
+    /// assert_eq!(long.resize::<8, 10>(), Err(Error::StringTooLong(10)));
+    /// ```
+    pub fn resize<const M: usize, const T: usize>(&self) -> Result<HexaUrlCore<M, T>, Error> {
+        if self.len() > T {
+            return Err(Error::StringTooLong(T));
         }
-    }
-
-    fn resize_core<const N: usize, const S: usize>(&self, byte_len: usize) -> HexaUrlCore<N, S> {
-        let length = if byte_len < N { byte_len } else { N };
-        let mut arr = [0; N];
-        arr[..length].copy_from_slice(&self.0[..length]);
-        HexaUrlCore(arr)
+        let mut bytes = [0; M];
+        let kept = N.min(M);
+        bytes[..kept].copy_from_slice(&self.0[..kept]);
+        Ok(HexaUrlCore(bytes))
     }
 }
 
@@ -336,11 +157,7 @@ impl<const N: usize, const S: usize> fmt::Display for HexaUrlCore<N, S> {
     /// Formats the `HexaUrlCore` as its decoded string representation.
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut res: [u8; S] = [0; S];
-        let slice = decode_core::<N, S>(&self.0, &mut res);
-        // SAFETY: The function assumes the input is valid and does not contain any null bytes.
-        let str_inner = unsafe { str::from_utf8_unchecked(slice) };
-        f.pad(str_inner)
+        f.pad(self.decode_into(&mut [0; S]))
     }
 }
 
@@ -348,7 +165,7 @@ impl<const N: usize, const S: usize> From<HexaUrlCore<N, S>> for String {
     /// Converts the `HexaUrlCore` into its decoded string representation.
     #[inline]
     fn from(value: HexaUrlCore<N, S>) -> String {
-        value.to_string()
+        value.decode()
     }
 }
 
@@ -376,7 +193,7 @@ impl<const N: usize, const S: usize> TryFrom<&String> for HexaUrlCore<N, S> {
     /// Returns an `Error` if validation fails or conversion is impossible.
     #[inline]
     fn try_from(value: &String) -> Result<Self, Self::Error> {
-        Self::new_minimal_config(value)
+        Self::new(value)
     }
 }
 
@@ -390,7 +207,7 @@ impl<const N: usize, const S: usize> TryFrom<&str> for HexaUrlCore<N, S> {
     /// Returns an `Error` if validation fails or conversion is impossible.
     #[inline]
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        Self::new_minimal_config(value)
+        Self::new(value)
     }
 }
 
@@ -406,13 +223,8 @@ impl<const N: usize, const S: usize> TryFrom<&[u8]> for HexaUrlCore<N, S> {
     /// - The bytes fail validation
     #[inline]
     fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
-        if value.len() != N {
-            return Err(Error::InvalidLength);
-        }
-        let mut bytes = [0; N];
-        bytes.copy_from_slice(value);
-
-        Self::try_from_bytes(&bytes)
+        let bytes = value.try_into().map_err(|_| Error::InvalidLength)?;
+        Self::try_from_bytes(bytes)
     }
 }
 
@@ -500,14 +312,14 @@ mod serde_impl {
 
             #[cfg_attr(coverage_nightly, coverage(off))]
             fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("bytes or string")
+                write!(formatter, "a HexaURL name, or its {N} bytes")
             }
 
             fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
             where
                 E: serde::de::Error,
             {
-                HexaUrlCore::new_quick(value).map_err(E::custom)
+                HexaUrlCore::new(value).map_err(E::custom)
             }
 
             fn visit_bytes<E>(self, value: &[u8]) -> Result<Self::Value, E>
@@ -542,18 +354,22 @@ mod serde_impl {
 #[cfg_attr(docsrs, doc(cfg(feature = "arbitrary")))]
 impl<'a, const N: usize, const S: usize> arbitrary::Arbitrary<'a> for HexaUrlCore<N, S> {
     fn arbitrary(u: &mut arbitrary::Unstructured<'a>) -> arbitrary::Result<Self> {
-        use crate::{decode::decode_core, validate::validate_with_config};
+        use crate::validate::MIN_LENGTH;
 
-        let len = u.int_in_range(0..=N)?;
-        let mut bytes = [0; N];
-        u.fill_buffer(&mut bytes[..len])?;
+        const LETTERS_AND_DIGITS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
 
-        let mut dst = [0; S];
-        let str = unsafe { str::from_utf8_unchecked(decode_core(&bytes, &mut dst)) };
-        let config = Config::<N>::minimal();
-        validate_with_config::<N>(str, &config).map_err(|_| arbitrary::Error::IncorrectFormat)?;
-
-        Ok(Self(bytes))
+        let len = u.int_in_range(MIN_LENGTH..=S)?;
+        let mut name = String::with_capacity(len);
+        for at in 0..len {
+            let inner = at > 0 && at < len - 1 && !name.ends_with('-');
+            let byte = if inner && u.ratio(1, 8)? {
+                b'-'
+            } else {
+                *u.choose(LETTERS_AND_DIGITS)?
+            };
+            name.push(char::from(byte));
+        }
+        Self::new(&name).map_err(|_| arbitrary::Error::IncorrectFormat)
     }
 }
 
@@ -561,8 +377,8 @@ impl<'a, const N: usize, const S: usize> arbitrary::Arbitrary<'a> for HexaUrlCor
 mod candid {
     use super::HexaUrlCore;
     use candid::{
-        types::{Serializer, Type, TypeInner},
         CandidType,
+        types::{Serializer, Type, TypeInner},
     };
 
     #[cfg_attr(docsrs, doc(cfg(feature = "candid")))]
@@ -596,11 +412,12 @@ mod ic {
             self.0.to_vec()
         }
 
+        /// # Panics
+        ///
+        /// Panics if the bytes are not the encoding of a name. The trait has no way to return
+        /// an error, and [`to_bytes`](Self::to_bytes) never wrote such bytes.
         fn from_bytes(bytes: Cow<[u8]>) -> Self {
-            assert_eq!(bytes.len(), N);
-            let mut arr = [0; N];
-            arr[0..N].copy_from_slice(&bytes);
-            Self(arr)
+            Self::try_from(&*bytes).expect("stored bytes are the encoding of a name")
         }
 
         const BOUND: Bound = Bound::Bounded {
@@ -613,265 +430,181 @@ mod ic {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json;
+    use crate::struct_api::{HexaUrl8, HexaUrl256};
     use std::collections::{BTreeMap, HashMap};
 
-    /// Tests encoding and decoding of a string using the default configuration.
-    #[test]
-    fn test_encode_decode() {
-        let input = "hello";
-        let hexaurl = HexaUrlCore::<16, 21>::new(input).unwrap();
-        let decoded = hexaurl.decode().unwrap();
-        assert_eq!(input, decoded);
-    }
+    type Name = HexaUrlCore<16, 21>;
 
-    /// Tests encoding and decoding with minimal config
-    #[test]
-    fn test_encode_decode_minimal() {
-        let input = "hello";
-        let hexaurl = HexaUrlCore::<16, 21>::new_minimal_config(input).unwrap();
-        let decoded = hexaurl.decode().unwrap();
-        assert_eq!(input, decoded);
-    }
+    const NAMES: [&str; 6] = [
+        "abc",
+        "a0p",
+        "hello",
+        "hello-world",
+        "hello-world1",
+        "ultimate-august-champ",
+    ];
+    const NOT_NAMES: [&str; 9] = [
+        "", "a", "ab", "a_b", "a-_b", "a--b", "xn--abc", "-abc", "abc.",
+    ];
 
-    /// Tests the unchecked encoding and decoding of a string.
     #[test]
-    fn test_encode_decode_unchecked() {
-        unsafe {
-            let input = "hello";
-            let hexaurl = HexaUrlCore::<16, 21>::new_unchecked(input);
-            let decoded = hexaurl.decode_unchecked();
-            assert_eq!(input, decoded);
+    fn a_name_comes_back_in_lowercase() {
+        for name in NAMES {
+            let value = Name::new(&name.to_uppercase()).unwrap();
+            assert_eq!(value.decode(), name);
+            assert_eq!(value.decode_into(&mut [0; 21]), name);
+            assert_eq!(value.to_string(), name);
+            assert_eq!(String::from(value), name);
+            assert_eq!(value.len(), name.len());
         }
     }
 
-    /// Tests that `HexaUrl` implements the Hash trait properly by using it as a key in a HashMap.
     #[test]
-    fn test_hash() {
-        let input = "hello";
-        let hexaurl = HexaUrlCore::<16, 21>::new(input).unwrap();
-        let mut map = HashMap::new();
-        map.insert(hexaurl, input);
-        assert_eq!(map.get(&hexaurl), Some(&input));
+    fn every_way_from_text_takes_the_same_names() {
+        for text in NAMES.into_iter().chain(NOT_NAMES) {
+            let value = Name::new(text);
+            assert_eq!(value.is_ok(), NAMES.contains(&text), "{text}");
+            assert_eq!(Name::try_from(text), value);
+            assert_eq!(Name::try_from(&text.to_owned()), value);
+            assert_eq!(Name::try_from(text.to_owned()), value);
+            assert_eq!(text.parse(), value);
+        }
     }
 
-    /// Tests that `HexaUrl` implements ordering correctly by using it as a key in a BTreeMap.
     #[test]
-    fn test_btree_map() {
-        let input = "hello";
-        let hexaurl = HexaUrlCore::<16, 21>::new(input).unwrap();
-        let mut map = BTreeMap::new();
-        map.insert(hexaurl, input);
-        assert_eq!(map.get(&hexaurl), Some(&input));
+    fn every_way_from_bytes_takes_the_same_bytes() {
+        for name in NAMES {
+            let value = Name::new(name).unwrap();
+            let bytes: &[u8; 16] = value.as_ref();
+            let slice: &[u8] = value.as_ref();
+            assert_eq!(Name::try_from_bytes(bytes), Ok(value));
+            assert_eq!(Name::try_from(bytes), Ok(value));
+            assert_eq!(Name::try_from(*bytes), Ok(value));
+            assert_eq!(Name::try_from(slice), Ok(value));
+            // SAFETY: the bytes come from a value of this size.
+            assert_eq!(unsafe { Name::from_bytes_unchecked(bytes) }, value);
+
+            let mut spare = *bytes;
+            spare[15] |= 1;
+            let refused = Err(Error::NonCanonicalBytes);
+            assert_eq!(Name::try_from_bytes(&spare), refused);
+            assert_eq!(Name::try_from(&spare), refused);
+            assert_eq!(Name::try_from(spare), refused);
+            assert_eq!(Name::try_from(&spare[..]), refused);
+        }
+        assert_eq!(Name::try_from(&[0; 15][..]), Err(Error::InvalidLength));
+        assert_eq!(Name::try_from(&[0; 17][..]), Err(Error::InvalidLength));
     }
 
-    /// Tests the ordering between two `HexaUrl` values created from different strings.
     #[test]
-    fn test_ordering() {
-        let input1 = "hello";
-        let input2 = "world";
-        let hexaurl1 = HexaUrlCore::<16, 21>::new(input1).unwrap();
-        let hexaurl2 = HexaUrlCore::<16, 21>::new(input2).unwrap();
-        assert!(hexaurl1 < hexaurl2);
-        assert_eq!(hexaurl1 < hexaurl2, input1 < input2);
+    fn unchecked_agrees_with_checked() {
+        for name in NAMES {
+            // SAFETY: every one is a name.
+            let value = unsafe { Name::new_unchecked(name) };
+            assert_eq!(Name::new(name), Ok(value));
+        }
     }
 
-    /// Tests successful creation of HexaUrl from a byte slice.
     #[test]
-    fn test_try_from_bytes_success() {
-        let input = "hello";
-        let hexaurl = HexaUrlCore::<16, 21>::new(input).unwrap();
-        let bytes = hexaurl.as_bytes();
-        let hexaurl_copy = HexaUrlCore::<16, 21>::try_from(&bytes[..]).unwrap();
-        assert_eq!(hexaurl, hexaurl_copy);
+    fn values_are_keys() {
+        let value = Name::new("hello").unwrap();
+        assert_eq!(HashMap::from([(value, 1)]).get(&value), Some(&1));
+        assert_eq!(BTreeMap::from([(value, 1)]).get(&value), Some(&1));
     }
 
-    /// Tests that trying to create a HexaUrl from a byte slice with invalid length returns an error.
     #[test]
-    fn test_try_from_bytes_invalid_length() {
-        let bytes = [0u8; 15]; // Incorrect length
-        let result = HexaUrlCore::<16, 21>::try_from(&bytes[..]);
-        assert!(result.is_err());
+    fn values_are_ordered_as_names() {
+        let mut names = ["abc", "ab-c", "ab0", "abcd", "abz", "b00", "0zz"];
+        let mut values = names.map(|name| Name::new(name).unwrap());
+        names.sort_unstable();
+        values.sort_unstable();
+        assert_eq!(values.map(|value| value.decode()), names);
     }
 
-    /// Tests encoding and decoding using a specific configuration.
     #[test]
-    fn test_new_with_config() {
-        let input = "hello";
-        let config = Config::<16>::minimal();
-        let hexaurl = HexaUrlCore::<16, 21>::new_with_config(input, &config).unwrap();
-        let decoded = hexaurl.decode_with_config(&config).unwrap();
-        assert_eq!(input, decoded);
-    }
-
-    /// Tests the len() method of HexaUrlCore
-    #[test]
-    fn test_len() {
-        let empty = HexaUrlCore::<16, 21>::new_minimal_config("").unwrap();
-        assert_eq!(empty.len(), 0);
-
-        let input = "hello";
-        let hexaurl = HexaUrlCore::<16, 21>::new(input).unwrap();
-        assert_eq!(hexaurl.len(), input.len());
-
-        let long_input = "hello-world";
-        let long_hexaurl = HexaUrlCore::<16, 21>::new(long_input).unwrap();
-        assert_eq!(long_hexaurl.len(), long_input.len());
-    }
-
-    /// Tests resizing to a larger capacity
-    #[test]
-    fn test_resize_larger() {
-        let input = "hello";
-        let small = HexaUrlCore::<8, 10>::new(input).unwrap();
-        let large = small.resize::<16, 21>();
-        assert_eq!(large.decode().unwrap(), input);
-    }
-
-    /// Tests resizing to a smaller capacity (with truncation)
-    #[test]
-    fn test_resize_smaller() {
-        let input = "hello-world";
-        let large = HexaUrlCore::<16, 21>::new(input).unwrap();
-        let small = large.resize::<8, 10>();
-        assert_eq!(small.decode().unwrap(), "hello-worl");
-    }
-
-    /// Tests reallocation to larger capacity
-    #[test]
-    fn test_reallocate_larger() {
-        let input = "hello";
-        let small = HexaUrlCore::<8, 10>::new(input).unwrap();
-        let large = small.reallocate::<16, 21>().unwrap();
-        assert_eq!(large.decode().unwrap(), input);
-    }
-
-    /// Tests reallocation to smaller capacity
-    #[test]
-    fn test_reallocate_smaller() {
-        let input = "hello";
-        let large = HexaUrlCore::<16, 21>::new(input).unwrap();
-        let small = large.reallocate::<8, 10>().unwrap();
-        assert_eq!(small.decode().unwrap(), input);
-    }
-
-    /// Tests reallocation failure when content is too large
-    #[test]
-    fn test_reallocate_too_large() {
-        let input = "hello-world1";
-        let large = HexaUrlCore::<16, 21>::new(input).unwrap();
-        assert!(large.reallocate::<8, 10>().is_none());
-    }
-
-    /// Tests reallocation when source byte length exactly matches target capacity.
-    #[test]
-    fn test_reallocate_equal_capacity() {
-        let input = "abcdefghij";
-        let full = HexaUrlCore::<8, 10>::new(input).unwrap();
-        let same = full.reallocate::<8, 10>().unwrap();
-        assert_eq!(same.decode().unwrap(), input);
-    }
-
-    /// Tests try_from for String and &String
-    #[test]
-    fn test_try_from_string() {
-        let input = String::from("hello");
-        let hexaurl1 = HexaUrlCore::<16, 21>::try_from(input.clone()).unwrap();
-        let hexaurl2 = HexaUrlCore::<16, 21>::try_from(&input).unwrap();
-        assert_eq!(hexaurl1, hexaurl2);
-    }
-
-    /// Tests as_ref implementations
-    #[test]
-    fn test_as_ref() {
-        let input = "hello";
-        let hexaurl = HexaUrlCore::<16, 21>::new(input).unwrap();
-        let _: &[u8; 16] = hexaurl.as_ref();
-        let _: &[u8] = hexaurl.as_ref();
-    }
-
-    /// Tests Display implementation
-    #[test]
-    fn test_display() {
-        let input = "hello";
-        let hexaurl = HexaUrlCore::<16, 21>::new(input).unwrap();
-        assert_eq!(hexaurl.to_string(), input);
-    }
-
-    /// Tests TryFrom<[u8; N]> implementation
-    #[test]
-    fn test_try_from_array() {
-        let input = "hello";
-        let hexaurl = HexaUrlCore::<16, 21>::new(input).unwrap();
-        let bytes = *hexaurl.as_bytes();
-        let hexaurl2 = HexaUrlCore::<16, 21>::try_from(bytes).unwrap();
-        assert_eq!(hexaurl, hexaurl2);
-    }
-
-    /// Tests TryFrom<&[u8; N]> implementation
-    #[test]
-    fn test_try_from_array_ref() {
-        let input = "hello";
-        let hexaurl = HexaUrlCore::<16, 21>::new(input).unwrap();
-        let bytes = hexaurl.as_bytes();
-        let hexaurl2 = HexaUrlCore::<16, 21>::try_from(bytes).unwrap();
-        assert_eq!(hexaurl, hexaurl2);
+    fn resize_keeps_the_name_or_fails() {
+        for name in NAMES {
+            let value = Name::new(name).unwrap();
+            assert_eq!(value.resize(), HexaUrl256::new(name));
+            assert_eq!(value.resize(), HexaUrl8::new(name));
+        }
+        // 11 characters whose encoding has only 8 bytes that are not 0.
+        let value = Name::new("aaaaaaaaaad").unwrap();
+        assert_eq!(value.as_bytes()[8], 0);
+        assert_eq!(value.resize::<8, 10>(), Err(Error::StringTooLong(10)));
     }
 
     #[cfg(feature = "serde")]
     mod serde_impl {
         use super::*;
+        use serde::{
+            Deserialize,
+            de::{
+                IntoDeserializer,
+                value::{BytesDeserializer, Error as ValueError},
+            },
+        };
 
-        /// Tests serialization and deserialization in a human-readable format.
         #[test]
-        fn test_serde_serialization_human_readable() {
-            let input = "hello";
-            let hexaurl = HexaUrlCore::<16, 21>::new(input).unwrap();
-            let json = serde_json::to_string(&hexaurl).unwrap();
-            let deserialized: HexaUrlCore<16, 21> = serde_json::from_str(&json).unwrap();
-            assert_eq!(hexaurl, deserialized);
+        fn text_takes_the_same_names() {
+            for text in NAMES.into_iter().chain(NOT_NAMES) {
+                let json = serde_json::to_string(text).unwrap();
+                let read: Option<Name> = serde_json::from_str(&json).ok();
+                assert_eq!(read, Name::new(text).ok(), "{text}");
+            }
+            let value = Name::new("Hello").unwrap();
+            assert_eq!(serde_json::to_string(&value).unwrap(), "\"hello\"");
         }
 
-        /// Tests serialization in a non-human-readable context.
         #[test]
-        fn test_serde_serialization_non_human_readable() {
-            // Note: serde_json is always human-readable, so we use rkyv binary archiving.
-            let input = "hello";
-            let hexaurl = HexaUrlCore::<16, 21>::new(input).unwrap();
+        fn bytes_take_the_same_bytes() {
+            let value = Name::new("hello").unwrap();
+            let read = |bytes: &[u8]| {
+                let bytes: BytesDeserializer<'_, ValueError> = bytes.into_deserializer();
+                Name::deserialize(NotReadable(bytes)).ok()
+            };
+            assert_eq!(read(value.as_bytes()), Some(value));
+            let mut spare = *value.as_bytes();
+            spare[15] |= 1;
+            assert_eq!(read(&spare), None);
+        }
 
-            let encoded = rkyv::to_bytes::<rkyv::rancor::Error>(hexaurl.as_bytes()).unwrap();
-            let decoded_bytes =
-                rkyv::from_bytes::<[u8; 16], rkyv::rancor::Error>(&encoded).unwrap();
+        /// A format that is not human-readable, which `serde_json` is.
+        struct NotReadable<D>(D);
 
-            let decoded = HexaUrlCore::<16, 21>::try_from_bytes(&decoded_bytes).unwrap();
-            assert_eq!(hexaurl, decoded);
+        impl<'de, D: serde::Deserializer<'de>> serde::Deserializer<'de> for NotReadable<D> {
+            type Error = D::Error;
+
+            fn deserialize_any<V: serde::de::Visitor<'de>>(
+                self,
+                visitor: V,
+            ) -> Result<V::Value, D::Error> {
+                self.0.deserialize_any(visitor)
+            }
+
+            fn is_human_readable(&self) -> bool {
+                false
+            }
+
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str string bytes byte_buf option
+                unit unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier
+                ignored_any
+            }
         }
     }
 
     #[cfg(feature = "candid")]
     mod candid_impl {
-        use super::HexaUrlCore;
-        use candid::{types::TypeInner, CandidType, Decode, Encode};
+        use super::*;
+        use ::candid::{CandidType, Decode, Encode, types::TypeInner};
 
-        /// Tests CandidType implementation
         #[test]
-        fn test_candid_type() {
-            assert_eq!(
-                HexaUrlCore::<16, 21>::_ty(),
-                TypeInner::Vec(TypeInner::Nat8.into()).into()
-            );
-        }
-
-        /// Tests IDL serialization
-        #[test]
-        fn test_idl_serialization() {
-            let input = "hello";
-            let hexaurl = HexaUrlCore::<16, 21>::new(input).unwrap();
-            let encoded = Encode!(&hexaurl);
-            assert!(encoded.is_ok());
-            let decoded = Decode!(&encoded.unwrap(), HexaUrlCore<16, 21>);
-            assert!(decoded.is_ok());
-            assert_eq!(hexaurl, decoded.unwrap());
+        fn is_a_blob() {
+            assert_eq!(Name::_ty(), TypeInner::Vec(TypeInner::Nat8.into()).into());
+            let value = Name::new("hello").unwrap();
+            let encoded = Encode!(&value).unwrap();
+            assert_eq!(Decode!(&encoded, Name).unwrap(), value);
         }
     }
 
@@ -880,14 +613,17 @@ mod tests {
         use super::*;
         use ic_stable_structures::Storable;
 
-        /// Tests Storable implementation
         #[test]
-        fn test_storable() {
-            let input = "hello";
-            let hexaurl = HexaUrlCore::<16, 21>::new(input).unwrap();
-            let bytes = hexaurl.to_bytes();
-            let restored = HexaUrlCore::<16, 21>::from_bytes(bytes);
-            assert_eq!(hexaurl, restored);
+        fn stored_bytes_come_back() {
+            let value = Name::new("hello").unwrap();
+            assert_eq!(Name::from_bytes(value.to_bytes()), value);
+            assert_eq!(value.into_bytes(), value.as_bytes());
+        }
+
+        #[test]
+        #[should_panic(expected = "stored bytes are the encoding of a name")]
+        fn other_bytes_do_not() {
+            Name::from_bytes(vec![1; 16].into());
         }
     }
 
@@ -897,17 +633,39 @@ mod tests {
         use arbitrary::Arbitrary;
         use arbtest::arbtest;
 
-        /// Tests that `HexaUrl` implements the `Arbitrary` trait correctly.
         #[test]
-        fn test_arbitrary() {
-            fn prop(u: &mut arbitrary::Unstructured<'_>) -> arbitrary::Result<()> {
-                let hexaurl = HexaUrlCore::<16, 21>::arbitrary(u)?;
-                let config = Config::<16>::minimal();
-                let decoded = hexaurl.decode_with_config(&config).unwrap();
-                assert_eq!(hexaurl.to_string(), decoded);
+        fn arbitrary_values_are_names() {
+            fn check<const N: usize, const S: usize>(
+                u: &mut arbitrary::Unstructured<'_>,
+            ) -> arbitrary::Result<()> {
+                let value = HexaUrlCore::<N, S>::arbitrary(u)?;
+                let name = value.decode();
+                assert_eq!(HexaUrlCore::new(&name), Ok(value));
+                assert_eq!(HexaUrlCore::try_from_bytes(value.as_bytes()), Ok(value));
+                assert_eq!(value.len(), name.len());
+
+                let other = HexaUrlCore::<N, S>::arbitrary(u)?;
+                assert_eq!(value.cmp(&other), name.cmp(&other.decode()));
                 Ok(())
             }
-            arbtest(prop).budget_ms(1_000).run();
+            arbtest(check::<8, 10>).budget_ms(300).run();
+            arbtest(check::<16, 21>).budget_ms(300).run();
+            arbtest(check::<32, 42>).budget_ms(300).run();
+        }
+
+        /// The value of any bytes that are taken gives those bytes back.
+        #[test]
+        fn bytes_that_are_taken_are_the_encoding() {
+            arbtest(|u| {
+                let bytes: [u8; 3] = u.arbitrary()?;
+                if let Ok(value) = HexaUrlCore::<3, 4>::try_from_bytes(&bytes) {
+                    assert_eq!(HexaUrlCore::new(&value.decode()), Ok(value));
+                    assert_eq!(value.as_bytes(), &bytes);
+                }
+                Ok(())
+            })
+            .budget_ms(300)
+            .run();
         }
     }
 }

@@ -1,7 +1,6 @@
 [workspace]
 members = [
     "crates/hexaurl",
-    "crates/hexaurl-config",
     "crates/hexaurl-validate",
     "crates/hexaurl/benches/canbench",
 ]
@@ -9,7 +8,6 @@ resolver = "2"
 
 [workspace.dependencies]
 hexaurl = { path = "crates/hexaurl" }
-hexaurl-config = { path = "crates/hexaurl-config" }
 hexaurl-validate = { path = "crates/hexaurl-validate" }
 
 [profile.release]
