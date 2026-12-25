@@ -47,7 +47,7 @@ The HexaURL approach builds on a reduced character set that includes:
 
 - 26 letters (normalized to lowercase for case-insensitivity)
 - 10 digits (0-9)
-- 2 special characters (hyphen and underscore)
+- 1 special character (hyphen)
 
 Each character is represented by exactly 6 bits. As a result, comparisons become direct bit-level operations, reminiscent of legacy schemes such as #link("https://web.archive.org/web/20200211090743/http://nemesis.lonestar.org/reference/telecom/codes/sixbit.html")[DEC SIXBIT], but updated for modern architectures and use cases.
 
@@ -66,7 +66,7 @@ HexaURL transforms textual identifiers into a fixed-length byte array using thre
 
 - Character Validation:
 
-  - Validate that the input contains only the supported 38 characters.
+  - Validate that the input contains only the 37 characters of the alphabet, and is a name: at least 3 characters, with hyphens only inside and never two in a row.
   - Immediately normalize any uppercase letters to lowercase.
 
 - Encoding Process:
@@ -80,9 +80,10 @@ HexaURL transforms textual identifiers into a fixed-length byte array using thre
 
   - Reverse the operation by unpacking three bytes into four 6-bit values.
   - Use a reverse lookup table to reassemble the original (normalized) characters.
-  - Validate the decoded string to ensure conformity with HexaURL’s specifications.
+  - Refuse bytes that the encoding process does not give: codes outside the alphabet, gaps, and bits set after the end of the name. When the length does not divide evenly, such as 21 characters (126 bits) in 16 bytes (128 bits), the bits left over must be 0.
+  - Validate the decoded string by the same rule as the input.
 
-The above approach guarantees that all processed keys have a constant length, allowing for direct, byte-wise key comparisons without additional runtime overhead.
+The above approach guarantees that all processed keys have a constant length and that a name has exactly one key, allowing for direct, byte-wise key comparisons without additional runtime overhead.
 
 = Alternatives and Trade-Offs
 
@@ -130,10 +131,10 @@ The fixed-size, bit-level solution offered by HexaURL was selected for its simpl
 
 == Safety & Testability
 
-- Validation Modes:
+- One Rule:
 
-  - Comprehensive mode for untrusted inputs (with detailed checks).
-  - Quick mode for trusted inputs, bypassing redundant validations.
+  - What a name is does not depend on the entry point or on a configuration, so equal names are equal keys everywhere.
+  - Unchecked functions exist only for inputs that are already known to pass.
   - Integration with Zod for JavaScript/TypeScript: Leverage Zod in the frontend to perform robust, schema-based validations that complement the back-end checks.
 
 - Logging (Future Work):
@@ -143,7 +144,6 @@ The fixed-size, bit-level solution offered by HexaURL was selected for its simpl
 = Open Questions
 
 - Are there edge cases where input normalization might inadvertently reject valid identifiers?
-- Should we support future expansion of the character set?
 - Is there potential for further hardware acceleration using SIMD instructions for bulk conversions?
 
 = Conclusion

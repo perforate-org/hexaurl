@@ -24,12 +24,7 @@ categories = ["compression", "encoding"]
 keywords = ["database", "text", "string"]
 
 [dependencies]
-hexaurl-config = { workspace = true }
 thiserror = "2.0"
-
-[features]
-all = ["char"]
-char = []
 
 [package.metadata.docs.rs]
 all-features = true

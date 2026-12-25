@@ -28,6 +28,8 @@ what was changed, how it was measured, and why it was not adopted.
 
 = Rejected Changes
 
+Items 1 and 2 are about functions that took a configuration at run time. They were removed when names got a single, fixed rule, and their numbers do not carry over to the functions that replaced them.
+
 == 1. Branch Simplification in `encode_core_validated_inner`
 
 *Proposed change*

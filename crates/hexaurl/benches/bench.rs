@@ -17,18 +17,15 @@
 mod benches {
     extern crate test;
 
-    use test::{black_box, Bencher};
+    use test::{Bencher, black_box};
 
     use fixedstr::str32;
     use hexaurl::{
-        decode::{decode, decode_into, decode_unchecked, decode_unchecked_into},
-        encode::{encode, encode_quick, encode_unchecked},
         HexaUrl,
+        decode::{decode, decode_into, decode_unchecked, decode_unchecked_into},
+        encode::{encode, encode_unchecked},
     };
-    use hexaurl_validate::{
-        config::{Composition, Config, DelimiterRules},
-        validate, validate_for_lookup, validate_with_compiled_config, validate_with_config,
-    };
+    use hexaurl_validate::validate;
     use once_cell::sync::Lazy;
     use std::collections::{BTreeMap, HashMap};
 
@@ -36,60 +33,8 @@ mod benches {
     const MEDIUM_INPUT: &str = "fancy-champ";
     const LONG_INPUT: &str = "ultimate-august-champ";
     const DELIM_HEAVY_HYPHEN: &str = "a-a-a-a-a-a-a-a";
-    const DELIM_HEAVY_UNDERSCORE: &str = "a_a_a_a_a_a_a_a";
-    const DELIM_MIXED: &str = "a-_a-_a-_a-_a";
     const ERROR_INVALID_CHAR: &str = "bad.input.value";
     const ERROR_CONSEC_HYPHEN: &str = "bad--input--value";
-    const ERROR_CONSEC_UNDERSCORE: &str = "bad__input__value";
-
-    static CFG_ALNUM: Lazy<Config<16>> = Lazy::new(|| {
-        Config::<16>::builder()
-            .composition(Composition::Alphanumeric)
-            .build()
-            .unwrap()
-    });
-    static CFG_ALNUM_HYPHEN: Lazy<Config<16>> = Lazy::new(|| {
-        Config::<16>::builder()
-            .composition(Composition::AlphanumericHyphen)
-            .build()
-            .unwrap()
-    });
-    static CFG_ALNUM_UNDERSCORE: Lazy<Config<16>> = Lazy::new(|| {
-        Config::<16>::builder()
-            .composition(Composition::AlphanumericUnderscore)
-            .build()
-            .unwrap()
-    });
-    static CFG_ALNUM_BOTH: Lazy<Config<16>> = Lazy::new(|| {
-        Config::<16>::builder()
-            .composition(Composition::AlphanumericHyphenUnderscore)
-            .build()
-            .unwrap()
-    });
-    static CFG_STRICT_HYPHEN: Lazy<Config<16>> = Lazy::new(|| {
-        Config::<16>::builder()
-            .composition(Composition::AlphanumericHyphen)
-            .delimiter(Some(DelimiterRules::new(
-                false, false, false, false, false, false, false,
-            )))
-            .build()
-            .unwrap()
-    });
-    static CFG_STRICT_UNDERSCORE: Lazy<Config<16>> = Lazy::new(|| {
-        Config::<16>::builder()
-            .composition(Composition::AlphanumericUnderscore)
-            .delimiter(Some(DelimiterRules::new(
-                false, false, false, false, false, false, false,
-            )))
-            .build()
-            .unwrap()
-    });
-    static COMPILED_CFG_ALNUM_HYPHEN: Lazy<Config<16>> = Lazy::new(|| *CFG_ALNUM_HYPHEN);
-    static COMPILED_CFG_ALNUM_BOTH: Lazy<Config<16>> = Lazy::new(|| *CFG_ALNUM_BOTH);
-    static COMPILED_CFG_ALNUM: Lazy<Config<16>> = Lazy::new(|| *CFG_ALNUM);
-    static COMPILED_CFG_ALNUM_UNDERSCORE: Lazy<Config<16>> = Lazy::new(|| *CFG_ALNUM_UNDERSCORE);
-    static COMPILED_CFG_STRICT_HYPHEN: Lazy<Config<16>> = Lazy::new(|| *CFG_STRICT_HYPHEN);
-    static COMPILED_CFG_STRICT_UNDERSCORE: Lazy<Config<16>> = Lazy::new(|| *CFG_STRICT_UNDERSCORE);
 
     static MAP_KEYS: Lazy<Vec<&str>> = Lazy::new(|| {
         include_str!("list.txt")
@@ -119,7 +64,7 @@ mod benches {
             .as_bytes()
             .to_owned();
         b.iter(|| {
-            let value = unsafe { HexaUrl::from_slice(black_box(&value)) };
+            let value = unsafe { HexaUrl::from_bytes_unchecked(black_box(&value)) };
             black_box(value.len())
         });
     }
@@ -285,7 +230,7 @@ mod benches {
     }
 
     #[bench]
-    fn hashmap_get_hexaurl_with_encode_quick(b: &mut Bencher) {
+    fn hashmap_get_hexaurl_with_encode(b: &mut Bencher) {
         let keys = prepare_hexaurl_keys();
         let mut map = HashMap::new();
         for (i, key) in keys.iter().enumerate() {
@@ -294,7 +239,7 @@ mod benches {
         let keys = prepare_string_keys();
         b.iter(|| {
             for key in keys.iter() {
-                let encoded = HexaUrl::new_quick(black_box(key)).unwrap();
+                let encoded = HexaUrl::new(black_box(key)).unwrap();
                 black_box(map.get(black_box(&encoded))).unwrap();
             }
         });
@@ -457,7 +402,7 @@ mod benches {
     }
 
     #[bench]
-    fn btreemap_get_hexaurl_with_encode_quick(b: &mut Bencher) {
+    fn btreemap_get_hexaurl_with_encode(b: &mut Bencher) {
         let keys = prepare_hexaurl_keys();
         let mut map = BTreeMap::new();
         for (i, key) in keys.iter().enumerate() {
@@ -466,7 +411,7 @@ mod benches {
         let keys = prepare_string_keys();
         b.iter(|| {
             for key in keys.iter() {
-                let encoded = HexaUrl::new_quick(black_box(key)).unwrap();
+                let encoded = HexaUrl::new(black_box(key)).unwrap();
                 black_box(map.get(&encoded)).unwrap();
             }
         });
@@ -491,128 +436,18 @@ mod benches {
     // Validation benchmarks: delimiter-heavy workload
     #[bench]
     fn validate_delimiter_heavy_hyphen(b: &mut Bencher) {
-        b.iter(|| {
-            validate_with_config::<16>(
-                black_box(DELIM_HEAVY_HYPHEN),
-                black_box(&*COMPILED_CFG_ALNUM_HYPHEN),
-            )
-        });
-    }
-
-    #[bench]
-    fn validate_delimiter_heavy_underscore(b: &mut Bencher) {
-        b.iter(|| {
-            validate_with_config::<16>(
-                black_box(DELIM_HEAVY_UNDERSCORE),
-                black_box(&*COMPILED_CFG_ALNUM_UNDERSCORE),
-            )
-        });
-    }
-
-    #[bench]
-    fn validate_delimiter_heavy_mixed(b: &mut Bencher) {
-        b.iter(|| {
-            validate_with_config::<16>(black_box(DELIM_MIXED), black_box(&*COMPILED_CFG_ALNUM_BOTH))
-        });
+        b.iter(|| validate::<16>(black_box(DELIM_HEAVY_HYPHEN)));
     }
 
     // Validation benchmarks: error-heavy workload
     #[bench]
     fn validate_error_invalid_char(b: &mut Bencher) {
-        b.iter(|| {
-            validate_with_config::<16>(
-                black_box(ERROR_INVALID_CHAR),
-                black_box(&*COMPILED_CFG_ALNUM_HYPHEN),
-            )
-        });
+        b.iter(|| validate::<16>(black_box(ERROR_INVALID_CHAR)));
     }
 
     #[bench]
     fn validate_error_consecutive_hyphen(b: &mut Bencher) {
-        b.iter(|| {
-            validate_with_config::<16>(
-                black_box(ERROR_CONSEC_HYPHEN),
-                black_box(&*COMPILED_CFG_STRICT_HYPHEN),
-            )
-        });
-    }
-
-    #[bench]
-    fn validate_error_consecutive_underscore(b: &mut Bencher) {
-        b.iter(|| {
-            validate_with_config::<16>(
-                black_box(ERROR_CONSEC_UNDERSCORE),
-                black_box(&*COMPILED_CFG_STRICT_UNDERSCORE),
-            )
-        });
-    }
-
-    // Validation benchmarks: composition-specific workload
-    #[bench]
-    fn validate_comp_alnum(b: &mut Bencher) {
-        b.iter(|| {
-            validate_with_config::<16>(black_box("abc123xyz"), black_box(&*COMPILED_CFG_ALNUM))
-        });
-    }
-
-    #[bench]
-    fn validate_comp_alnum_hyphen(b: &mut Bencher) {
-        b.iter(|| {
-            validate_with_config::<16>(
-                black_box("abc-123-xyz"),
-                black_box(&*COMPILED_CFG_ALNUM_HYPHEN),
-            )
-        });
-    }
-
-    #[bench]
-    fn validate_comp_alnum_underscore(b: &mut Bencher) {
-        b.iter(|| {
-            validate_with_config::<16>(
-                black_box("abc_123_xyz"),
-                black_box(&*COMPILED_CFG_ALNUM_UNDERSCORE),
-            )
-        });
-    }
-
-    #[bench]
-    fn validate_comp_alnum_both(b: &mut Bencher) {
-        b.iter(|| {
-            validate_with_config::<16>(
-                black_box("abc-123_xyz"),
-                black_box(&*COMPILED_CFG_ALNUM_BOTH),
-            )
-        });
-    }
-
-    #[bench]
-    fn validate_compiled_delimiter_heavy_hyphen(b: &mut Bencher) {
-        b.iter(|| {
-            validate_with_compiled_config::<16>(
-                black_box(DELIM_HEAVY_HYPHEN),
-                black_box(&*COMPILED_CFG_ALNUM_HYPHEN),
-            )
-        });
-    }
-
-    #[bench]
-    fn validate_compiled_delimiter_heavy_mixed(b: &mut Bencher) {
-        b.iter(|| {
-            validate_with_compiled_config::<16>(
-                black_box(DELIM_MIXED),
-                black_box(&*COMPILED_CFG_ALNUM_BOTH),
-            )
-        });
-    }
-
-    #[bench]
-    fn validate_lookup_safe_short(b: &mut Bencher) {
-        b.iter(|| validate_for_lookup::<16>(black_box(SHORT_INPUT)));
-    }
-
-    #[bench]
-    fn validate_lookup_safe_medium(b: &mut Bencher) {
-        b.iter(|| validate_for_lookup::<16>(black_box(MEDIUM_INPUT)));
+        b.iter(|| validate::<16>(black_box(ERROR_CONSEC_HYPHEN)));
     }
 
     // Encoding benchmarks
@@ -647,6 +482,12 @@ mod benches {
     }
 
     // Decoding benchmarks
+    #[bench]
+    fn try_from_bytes_long(b: &mut Bencher) {
+        let encoded = encode::<16>(LONG_INPUT).unwrap();
+        b.iter(|| HexaUrl::try_from_bytes(black_box(&encoded)));
+    }
+
     #[bench]
     fn decode_short(b: &mut Bencher) {
         let encoded = encode::<16>(SHORT_INPUT).unwrap();
@@ -741,21 +582,5 @@ mod benches {
             let decoded = decode_unchecked_into::<16, 21>(black_box(&encoded), black_box(&mut out));
             black_box(decoded.len());
         });
-    }
-
-    // Encoding safety benchmarks
-    #[bench]
-    fn encode_quick_short(b: &mut Bencher) {
-        b.iter(|| encode_quick::<16>(black_box(SHORT_INPUT)));
-    }
-
-    #[bench]
-    fn encode_quick_medium(b: &mut Bencher) {
-        b.iter(|| encode_quick::<16>(black_box(MEDIUM_INPUT)));
-    }
-
-    #[bench]
-    fn encode_quick_long(b: &mut Bencher) {
-        b.iter(|| encode_quick::<16>(black_box(LONG_INPUT)));
     }
 }

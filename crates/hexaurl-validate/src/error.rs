@@ -1,57 +1,33 @@
-/// Errors that can occur when working with HexaURL
-#[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
+/// Why a string or a byte array is not a HexaURL name.
+#[derive(thiserror::Error, Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
-    // Common errors
-    /// The input string length is too long
-    #[error("String is too long: maximum length is {0} characters")]
+    /// The string is longer than the byte size can hold.
+    #[error("a name of this size has at most {0} characters")]
     StringTooLong(usize),
 
-    /// The input string length is too short
-    #[error("String is too short: minimum length is {0} characters")]
+    /// The string is shorter than [`MIN_LENGTH`](crate::MIN_LENGTH).
+    #[error("a name has at least {0} characters")]
     StringTooShort(usize),
 
-    /// The input bytes length is too long
-    #[error("Bytes exceed maximum length: {0} bytes")]
-    BytesTooLong(usize),
-
-    /// The input bytes length is too short
-    #[error("Bytes below minimum length: {0} bytes")]
-    BytesTooShort(usize),
-
-    /// The input includes characters invalid for this type of HexaURL encoding
-    #[error("Invalid character in this type of HexaURL")]
+    /// The string has a character other than a letter, a digit or a hyphen.
+    #[error("a name has only letters, digits and hyphens")]
     InvalidCharacter,
 
-    /// The input includes bytes invalid for this type of HexaURL encoding
-    #[error("Invalid byte in this type of HexaURL")]
-    InvalidByte,
-
-    /// The input length is invalid for this type of HexaURL encoding
-    #[error("Invalid length for this type of HexaURL")]
-    InvalidLength,
-
-    /// The input configuration is invalid
-    #[error("Maximum length {0} cannot be less than minimum length {1}")]
-    InvalidConfig(usize, usize),
-
-    // Errors limited by configuration
-    /// The input includes hyphens at the start or end (not allowed by configuration)
-    #[error("Hyphens cannot start or end this type of HexaURL")]
+    /// The string starts or ends with a hyphen.
+    #[error("a name does not start or end with a hyphen")]
     LeadingTrailingHyphen,
 
-    /// The input includes underscores at the start or end (not allowed by configuration)
-    #[error("Underscores cannot start or end this type of HexaURL")]
-    LeadingTrailingUnderscore,
-
-    /// The input includes consecutive hyphens (not allowed by configuration)
-    #[error("This type of HexaURL cannot include consecutive hyphens")]
+    /// The string has two hyphens in a row.
+    #[error("a name does not have two hyphens in a row")]
     ConsecutiveHyphens,
 
-    /// The input includes consecutive underscores (not allowed by configuration)
-    #[error("This type of HexaURL cannot include consecutive underscores")]
-    ConsecutiveUnderscores,
+    /// The byte slice does not have the byte size of the type.
+    #[error("the number of bytes is not the size of this type")]
+    InvalidLength,
 
-    /// The input includes adjacent hyphens and underscores (not allowed by configuration)
-    #[error("This type of HexaURL cannot include adjacent hyphens and underscores")]
-    AdjacentHyphenUnderscore,
+    /// The bytes are not what encoding the name they spell gives: they have a
+    /// code outside the alphabet, or something after the end of the name.
+    #[error("the bytes are not the encoding of a name")]
+    NonCanonicalBytes,
 }

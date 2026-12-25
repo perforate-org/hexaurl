@@ -2,16 +2,14 @@
 
 ![HexaURL logo](https://github.com/perforate-org/hexaurl/blob/main/assets/logo.png?raw=true)
 
-HexaURL is a character code that implements a lightweight text format using six-bit character encoding. Designed for case-insensitive URLs and identifiers, it ensures efficient encoding and decoding coupled with robust validation. Optimized for performance-critical environments, HexaURL excels as a high-performance utility for map keys.
+HexaURL is a character code that implements a lightweight text format using six-bit character encoding. It is made for case-insensitive names in URLs and identifiers, and for using them as keys.
 
 ## Features
 
-- **Compact Encoding**: Efficiently encodes strings using six-bit characters
-- **Extreme Performance**: Engineered for blazing-fast speed with minimal overhead during encoding and decoding, and optimized for efficient use as collection keys
-- **Case-Insensitive**: Handles both uppercase and lowercase input
-- **Configurable Validation**: Flexible validation rules for different use cases
-- **Zero-Copy Parsing**: Optimized for performance with minimal allocations
-- **Safe and Unsafe APIs**: Both checked and unchecked operations for different performance needs
+- **Fixed Size**: A name of up to 21 characters is one 16-byte value, and other sizes are there
+- **One Value per Name**: Two values are equal exactly when the names are, letter case aside
+- **One Rule**: What a name is does not depend on how a value was made: from text, from bytes, or by deserialization
+- **Fast**: Comparing, hashing and ordering work on the bytes; encoding and decoding do not allocate
 
 ## Installation
 
@@ -35,52 +33,33 @@ fn main() -> Result<(), hexaurl::Error> {
 }
 ```
 
-## Character Constraints
+## Names
 
-HexaURL supports the following characters:
+A name
 
-- Letters (a-z, case-insensitive input)
-- Numbers (0-9)
-- Hyphen (-)
-- Underscore (\_)
+- has 3 to 21 characters (`N * 4 / 3` for `N` bytes),
+- has only letters (a-z), digits (0-9) and hyphens (`-`),
+- does not start or end with a hyphen, and
+- does not have two hyphens in a row.
 
-Input accepts both uppercase and lowercase letters. Decoded/output text is normalized to lowercase.
+Uppercase letters are accepted and stand for the lowercase ones: decoding gives lowercase.
 
-## Validation Rules
+There is nothing to configure, so a `HexaUrl` means the same everywhere. A program that wants fewer names, such as longer ones only, checks that on top. Names of up to 63 characters are also valid DNS labels, and none of them is a Punycode label (`xn--…`).
 
-The validation system is highly configurable and supports:
+The underscore is not in the alphabet: `foo-bar` and `foo_bar` would be two names that people take for one.
 
-- **String Length**: Configurable minimum and maximum lengths
-- **Character Sets**:
-  - Alphanumeric only
-  - Alphanumeric with hyphens
-  - Alphanumeric with underscores
-  - Alphanumeric with both hyphens and underscores
-- **Delimiter Rules**:
-  - Leading/trailing delimiters
-  - Consecutive delimiters
-  - Adjacent different delimiters
+## Bytes
 
-## Performance
+A name has one encoding. `HexaUrl::try_from_bytes`, `decode` and the other ways to read bytes refuse everything else: codes outside the alphabet, gaps, and bits set after the end of the name, such as the two bits that 21 characters leave over in 16 bytes. So a unique constraint on the bytes is a unique constraint on the names.
 
-HexaURL is designed for high performance:
+## Errors
 
-- Zero-copy parsing where possible
-- Minimal allocations
-- Optimized bit manipulation operations
-
-## Error Handling
-
-The library provides detailed error types for validation failures:
-
-- `InvalidCharacter`: Character outside allowed set
-- `StringTooShort`: Input shorter than minimum length
-- `StringTooLong`: Input longer than maximum length
-- `ConsecutiveHyphens`: Multiple hyphens in sequence
-- `ConsecutiveUnderscores`: Multiple underscores in sequence
-- `LeadingTrailingHyphen`: Hyphen at start or end
-- `LeadingTrailingUnderscore`: Underscore at start or end
-- `AdjacentHyphenUnderscore`: Hyphen next to underscore
+- `StringTooShort`, `StringTooLong`: The length is out of range
+- `InvalidCharacter`: A character is not a letter, a digit or a hyphen
+- `ConsecutiveHyphens`: Two hyphens are next to each other
+- `LeadingTrailingHyphen`: A hyphen is at the start or the end
+- `InvalidLength`: A byte slice does not have the size of the type
+- `NonCanonicalBytes`: Something comes after the end of the name in the bytes
 
 ## License
 

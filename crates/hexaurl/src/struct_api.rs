@@ -4,9 +4,9 @@
 //! approach. It re-exports several type aliases of the internal [`HexaUrlCore`] type,
 //! each representing a different fixed-size HexaUrl encoding:
 //!
-//! These types offer a variety of encoding options including full validation,
-//! custom validation via a configuration, quick validation, and unchecked encoding
-//! (which is unsafe and should be used only when the input is guaranteed to be HexaURL).
+//! A value of these types is always a name, whichever way it was made; see
+//! [`validate`](crate::validate::validate()) for what a name is. Two values are equal
+//! exactly when their names are.
 //!
 //! # Usage Examples
 //!
@@ -23,8 +23,7 @@
 //! assert_eq!(hex8.to_string(), "hello");
 //! ```
 //!
-//! For additional information about encoding, decoding, and configuration options,
-//! see the documentation of the underlying [`HexaUrlCore`] struct.
+//! For additional information about encoding and decoding, see the documentation of the underlying [`HexaUrlCore`] struct.
 
 mod core;
 #[cfg(feature = "pub-struct-core")]

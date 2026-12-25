@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Breaking Changes
+
+- There is one rule for names, and nothing to configure: 3 or more characters, letters, digits and
+  single inner hyphens. `new`, `TryFrom`, `FromStr` and deserialization all use it. Before,
+  `TryFrom` took names that `new` refused, and deserialization took any ASCII text and dropped
+  what it could not encode, so that `abc.` was read as `abc`.
+- The underscore is no longer in the alphabet. Its six-bit code, 63, is refused.
+- Only the bytes that encoding gives are read. Before, `try_from_bytes` and `decode` took bytes
+  with bits set after the end of the name, or after a gap, as values that spelled the same name
+  but were not equal.
+- Removed the `hexaurl-config` crate, and with it `Config`, `Composition`, `DelimiterRules` and
+  every `*_with_config`, `*_minimal_config` and `compile_config` function.
+- Removed `encode_quick`, `HexaUrl::new_quick`, `check_encoding_safe` and `validate_for_lookup`,
+  which took text that is not a name. Use `encode` and `HexaUrl::new`.
+- `HexaUrl::decode` and `decode_into` no longer return a `Result`, as a value always has a name.
+  They replace `HexaUrl::decode_unchecked` and `decode_unchecked_into`.
+- `HexaUrl::resize` returns a `Result` and never cuts a name short. It replaces `reallocate`, which
+  let some names through that were one character too long.
+- `HexaUrl::from_slice` is now `from_bytes_unchecked`.
+- Removed `HexaUrl::is_empty`, as no name is empty.
+- `Storable::from_bytes` panics on bytes that are not the encoding of a name.
+- `Error` is `#[non_exhaustive]`, has `NonCanonicalBytes`, and lost the variants for underscores,
+  configurations and byte lengths.
+- Removed the `char` feature of `hexaurl-validate` and its `validate_char` module.
+
+### Fixed
+
+- `decode` with an `S` that does not fit `N` is a compile error instead of a panic.
+
 ## [0.1.0] - 2026-02-22
 
 ### Breaking Changes

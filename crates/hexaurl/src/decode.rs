@@ -1,104 +1,81 @@
-//! Decoding Utilities
+//! Decoding fixed-size bytes into names.
 //!
-//! This module provides both checked and unchecked decoding functions. The safe functions perform validation
-//! to ensure all HexaURL values are within the valid range, while the unchecked functions assume the input
-//! is already valid for increased performance.
+//! Only the bytes that [`encode`](crate::encode()) gives decode, so a name has one encoding.
 
-use crate::{Error, MASK_FOUR_BITS, MASK_SIX_BITS, MASK_TWO_BITS};
-use hexaurl_validate::{config::Config, validate_with_config};
+use crate::{
+    Error, MASK_FOUR_BITS, MASK_SIX_BITS, MASK_TWO_BITS,
+    validate::{max_length, validate},
+};
 use std::str;
 
-/// This function converts a slice of HexaURL-encoded bytes into the original string based on the provided length.
+/// Decodes the encoding of a name.
 ///
-/// # Parameters
-/// - `bytes`: A slice of bytes containing SIXBIT-encoded data.
+/// `S` is the most characters a name of `N` bytes has, `N * 4 / 3`; any other `S` does not compile.
+///
+/// # Errors
+///
+/// Returns an error if [`encode`](crate::encode()) gives `bytes` for no name.
 ///
 /// # Examples
 ///
 /// ```rust
-/// use hexaurl::{encode, decode};
+/// use hexaurl::{Error, decode, encode};
 ///
-/// let input = "hello";
-/// let encoded_bytes: [u8; 16] = encode(input).unwrap();
-/// let decoded_string = decode::<16, 21>(&encoded_bytes).unwrap();
-/// assert_eq!(decoded_string, input);
+/// let mut bytes: [u8; 16] = encode("hello").unwrap();
+/// assert_eq!(decode::<16, 21>(&bytes).unwrap(), "hello");
+///
+/// // 21 characters take 126 of the 128 bits. The other two must be 0.
+/// bytes[15] |= 1;
+/// assert_eq!(decode::<16, 21>(&bytes), Err(Error::NonCanonicalBytes));
 /// ```
 #[inline]
 pub fn decode<const N: usize, const S: usize>(bytes: &[u8; N]) -> Result<String, Error> {
-    let config = Config::<N>::default();
-    decode_with_config::<N, S>(bytes, &config)
+    let mut dst = [0u8; S];
+    decode_into::<N, S>(bytes, &mut dst).map(str::to_owned)
 }
 
-/// Decodes a slice of HexaURL-encoded bytes into a string using a custom validation configuration.
-///
-/// # Parameters
-/// - `bytes`: A reference to an array of bytes containing HexaURL-encoded data.
-/// - `config`: A custom configuration for validating the decoded string.
-///
-/// # Returns
-/// A `Result` containing the decoded string if validation succeeds, or an `Error` otherwise.
+/// Decodes the encoding of a name into a caller's buffer, without allocating.
 ///
 /// # Errors
-/// Returns an `Error` if the decoded string fails to validate according to the provided configuration.
-#[inline]
-pub fn decode_with_config<const N: usize, const S: usize>(
-    bytes: &[u8; N],
-    config: &Config<N>,
-) -> Result<String, Error> {
-    let mut dst = [0u8; S];
-    let res = decode_into_with_config::<N, S>(bytes, &mut dst, config)?;
-    Ok(res.to_owned())
-}
-
-/// Decodes into a caller-provided buffer using default validation configuration.
 ///
-/// Returns a borrowed string slice into `dst`, avoiding allocation in the decode path.
+/// As [`decode`].
 #[inline]
 pub fn decode_into<'a, const N: usize, const S: usize>(
     bytes: &[u8; N],
     dst: &'a mut [u8; S],
 ) -> Result<&'a str, Error> {
-    let config = Config::<N>::default();
-    decode_into_with_config::<N, S>(bytes, dst, &config)
+    let name = decode_unchecked_into::<N, S>(bytes, dst);
+    if !is_zero_after(bytes, name.len()) {
+        return Err(Error::NonCanonicalBytes);
+    }
+    validate::<N>(name)?;
+    Ok(name)
 }
 
-/// Decodes into a caller-provided buffer using a custom validation configuration.
-///
-/// Returns a borrowed string slice into `dst`, avoiding allocation in the decode path.
-#[inline]
-pub fn decode_into_with_config<'a, const N: usize, const S: usize>(
-    bytes: &[u8; N],
-    dst: &'a mut [u8; S],
-    config: &Config<N>,
-) -> Result<&'a str, Error> {
-    let res = decode_core::<N, S>(bytes, dst);
-    // SAFETY: decode_core only emits ASCII bytes from the lookup table, which are always valid UTF-8.
-    let res = unsafe { str::from_utf8_unchecked(res) };
-    validate_with_config::<N>(res, config)?;
-    Ok(res)
+/// Whether every bit after the first `chars` characters is 0.
+#[inline(always)]
+fn is_zero_after(bytes: &[u8], chars: usize) -> bool {
+    let bits = chars * 6;
+    let (full, partial) = (bits / 8, bits % 8);
+    match &bytes[full..] {
+        [] => true,
+        [first, rest @ ..] => {
+            first << partial == 0 && rest.iter().fold(0, |any, byte| any | byte) == 0
+        }
+    }
 }
 
-/// This function performs decoding without running HexaURL validation checks.
-/// It is faster than [`decode`] and [`decode_with_config`], but accepts any byte pattern.
+/// Decodes bytes that are known to encode a name.
 ///
-/// If `bytes` does not contain a valid HexaURL payload, the returned string may be semantically
-/// incorrect for your application because delimiter/length/composition rules are not enforced.
+/// Other bytes give a text that is no name, or the name of other bytes.
 ///
-/// # Parameters
-/// - `bytes`: A slice of bytes containing HexaURL-encoded data.
-///
-/// # Returns
-/// The decoded string.
-///
-/// # Example
+/// # Examples
 ///
 /// ```rust
-/// use hexaurl::{encode, decode_unchecked};
+/// use hexaurl::{decode_unchecked, encode};
 ///
-/// let input = "hello";
-/// let encoded_bytes: [u8; 16] = encode(input).unwrap();
-/// let decoded_string = decode_unchecked::<16, 21>(&encoded_bytes);
-/// assert_eq!(decoded_string, input);
+/// let bytes: [u8; 16] = encode("hello").unwrap();
+/// assert_eq!(decode_unchecked::<16, 21>(&bytes), "hello");
 /// ```
 #[inline(always)]
 pub fn decode_unchecked<const N: usize, const S: usize>(bytes: &[u8; N]) -> String {
@@ -106,9 +83,9 @@ pub fn decode_unchecked<const N: usize, const S: usize>(bytes: &[u8; N]) -> Stri
     decode_unchecked_into::<N, S>(bytes, &mut res).to_owned()
 }
 
-/// Decodes into a caller-provided buffer without validation checks.
+/// Decodes bytes that are known to encode a name into a caller's buffer, without allocating.
 ///
-/// Returns a borrowed string slice into `dst`, avoiding allocation in the decode path.
+/// Other bytes give a text that is no name, or the name of other bytes.
 #[inline(always)]
 pub fn decode_unchecked_into<'a, const N: usize, const S: usize>(
     bytes: &[u8; N],
@@ -137,16 +114,14 @@ const LOOKUP_TABLE: [u8; 64] = [
       0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,  45,   0,   0,
      48,  49,  50,  51,  52,  53,  54,  55,  56,  57,   0,   0,   0,   0,   0,   0,
       0,  97,  98,  99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111,
-    112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122,   0,   0,   0,   0,  95,
+    112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122,   0,   0,   0,   0,   0,
 ];
 
-/// Converts a HexaURL alphabet character to its lowercase ASCII representation using bitwise operations.
+/// Converts a 6-bit code to its lowercase ASCII byte, or 0 if no character has that code.
 ///
-/// If `byte` is between 33 and 58 (representing the uppercase HexaURL letters 'A' to 'Z'),
-/// it converts it to its lowercase counterpart by adding 64. Otherwise, it adds the ASCII offset (32).
+/// # Safety
 ///
-/// # Note
-/// This function assumes the input is a valid HexaURL character.
+/// `byte` must be less than 64.
 #[inline]
 const unsafe fn convert(byte: u8) -> u8 {
     unsafe { LOOKUP_TABLE.as_ptr().add(byte as usize).read() }
@@ -158,19 +133,17 @@ const fn full_chunks(n: usize) -> usize {
     n / 3
 }
 
-/// Decodes a fixed-size array of HexaURL-encoded bytes into a String.
+/// Decodes any bytes, and cuts the text after its last character.
 ///
-/// This function uses a fixed-size stack allocated array to avoid heap allocation overhead.
-/// It processes the input bytes in full 3-byte chunks first and then decodes any remaining bytes
-/// that do not form a complete chunk. The decoding leverages unsafe pointer arithmetic for performance.
-/// Any trailing null bytes or spaces in the resulting byte array are trimmed before converting to a UTF-8 string.
+/// The text is ASCII. It has a NUL where the bytes have a code outside the alphabet, which
+/// no name has; [`decode_into`] refuses it.
 #[inline(always)]
 pub(crate) fn decode_core<'a, const N: usize, const S: usize>(
     src: &[u8; N],
     dst: &'a mut [u8; S],
 ) -> &'a [u8] {
-    // The output size is 4/3 times the input size.
-    assert_eq!(N * 4 / 3, S, "Output size mismatch");
+    // The pointer writes below rely on this; it is checked when the caller is compiled.
+    const { assert!(S == max_length(N), "S must be N * 4 / 3") };
 
     let src_ptr = src.as_ptr();
     let dst_ptr = dst.as_mut_ptr();
@@ -243,31 +216,100 @@ pub(crate) fn decode_core<'a, const N: usize, const S: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::encode::encode;
+    use crate::encode::{encode, encode_core};
+
+    const LONGEST: &str = "ultimate-august-champ";
 
     #[test]
-    fn test_encode_and_decode() {
-        let original = "hello-hexaurl";
-        let encoded: [u8; 16] = encode(original).expect("Encoding failed");
-        let decoded = decode::<16, 21>(&encoded).expect("Decoding failed");
-        assert_eq!(original, decoded);
+    fn decodes_what_encode_gives() {
+        for name in ["abc", "a-b", "a0p", "hello-hexaurl", LONGEST] {
+            let bytes: [u8; 16] = encode(&name.to_uppercase()).unwrap();
+            assert_eq!(decode::<16, 21>(&bytes).as_deref(), Ok(name));
+            assert_eq!(decode_unchecked::<16, 21>(&bytes), name);
+        }
     }
 
     #[test]
-    fn test_encode_and_decode_with_config() {
-        let original = "Test-Config";
-        let config = hexaurl_validate::config::Config::<16>::default();
-        let encoded: [u8; 16] = encode(original).expect("Encoding failed");
-        let decoded =
-            decode_with_config::<16, 21>(&encoded, &config).expect("Decoding with config failed");
-        assert_eq!(original.to_ascii_lowercase(), decoded);
+    fn every_other_value_of_one_byte_is_another_name_or_refused() {
+        for name in ["abc", "hello-hexaurl", LONGEST] {
+            let bytes: [u8; 16] = encode(name).unwrap();
+            for at in 0..16 {
+                for value in 0..=255 {
+                    let mut other = bytes;
+                    other[at] = value;
+                    if let Ok(decoded) = decode::<16, 21>(&other) {
+                        assert_eq!(encode(&decoded), Ok(other));
+                    }
+                }
+            }
+        }
+    }
+
+    /// All 2^24 values of three bytes: a value decodes exactly when encoding its text gives it
+    /// back and its text is a name.
+    #[test]
+    fn exactly_the_encodings_decode() {
+        for value in 0..1u32 << 24 {
+            let [_, bytes @ ..] = value.to_be_bytes();
+            let mut dst = [0; 4];
+            let text = decode_unchecked_into::<3, 4>(&bytes, &mut dst);
+            let encodes = encode::<3>(text) == Ok(bytes);
+            assert_eq!(decode_into::<3, 4>(&bytes, &mut [0; 4]).is_ok(), encodes);
+        }
     }
 
     #[test]
-    fn test_decode_unchecked() {
-        let original = "Unchecked-Test";
-        let encoded: [u8; 16] = encode(original).expect("Encoding failed");
-        let decoded = decode_unchecked::<16, 21>(&encoded);
-        assert_eq!(original.to_ascii_lowercase(), decoded);
+    fn spare_bits_are_refused() {
+        let mut bytes: [u8; 16] = encode(LONGEST).unwrap();
+        for spare in 1..=3 {
+            bytes[15] = (bytes[15] & !MASK_TWO_BITS) | spare;
+            assert_eq!(decode::<16, 21>(&bytes), Err(Error::NonCanonicalBytes));
+        }
+        let mut bytes: [u8; 8] = encode("abcdefghij").unwrap();
+        bytes[7] |= 1;
+        assert_eq!(decode::<8, 10>(&bytes), Err(Error::NonCanonicalBytes));
+    }
+
+    #[test]
+    fn gaps_are_refused() {
+        // Nothing, then something.
+        let mut bytes = [0; 16];
+        bytes[7] = 1;
+        assert_eq!(decode::<16, 21>(&bytes), Err(Error::NonCanonicalBytes));
+        // A name, a gap of a whole chunk, and a name.
+        let mut bytes: [u8; 16] = encode("abcd").unwrap();
+        bytes[6..9].copy_from_slice(&encode::<3>("efgh").unwrap());
+        assert_eq!(decode::<16, 21>(&bytes), Err(Error::NonCanonicalBytes));
+        // "a", a gap of one character, "cd".
+        let mut bytes: [u8; 16] = encode("abcd").unwrap();
+        bytes[0] &= !MASK_TWO_BITS;
+        bytes[1] &= MASK_FOUR_BITS;
+        assert_eq!(decode::<16, 21>(&bytes), Err(Error::InvalidCharacter));
+    }
+
+    #[test]
+    fn codes_outside_the_alphabet_are_refused() {
+        for code in 0..64u8 {
+            let bytes = [code << 2 | 0b10, 0b0001_1000, 0b0110_0001];
+            let known = matches!(code, 16..=25 | 33..=58);
+            assert_eq!(decode::<3, 4>(&bytes).is_ok(), known, "{code}");
+        }
+        // 63 was the underscore.
+        let bytes = [33 << 2 | 0b11, 0b1111_1000, 0b0110_0001];
+        assert_eq!(decode::<3, 4>(&bytes), Err(Error::InvalidCharacter));
+    }
+
+    #[test]
+    fn bytes_that_spell_no_name_are_refused() {
+        assert_eq!(decode::<16, 21>(&[0; 16]), Err(Error::StringTooShort(3)));
+        for (text, error) in [
+            ("ab", Error::StringTooShort(3)),
+            ("a--b", Error::ConsecutiveHyphens),
+            ("-ab", Error::LeadingTrailingHyphen),
+            ("ab-", Error::LeadingTrailingHyphen),
+        ] {
+            let bytes: [u8; 16] = encode_core(text.as_bytes());
+            assert_eq!(decode::<16, 21>(&bytes), Err(error), "{text}");
+        }
     }
 }
