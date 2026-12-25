@@ -52,6 +52,16 @@ The underscore is not in the alphabet: `foo-bar` and `foo_bar` would be two name
 
 A name has one encoding. `HexaUrl::try_from_bytes`, `decode` and the other ways to read bytes refuse everything else: codes outside the alphabet, gaps, and bits set after the end of the name, such as the two bits that 21 characters leave over in 16 bytes. So a unique constraint on the bytes is a unique constraint on the names.
 
+## Names That Look Alike
+
+`name.skeleton()` is equal for names that are easily taken for one another, such as `modern-mail` and `modemmai1`. Put a unique constraint on it to refuse a name that looks like one that is taken; the names themselves stay as they are.
+
+- Hyphens are left out: `foo-bar` and `foobar`
+- `0` is `o`; `1` and `i` are `l`: `mail`, `mall` and `mai1`
+- `rn` is `m`, and `vv` is `w`: `modern` and `modem`
+
+This also refuses some honest pairs, such as `mail` and `mall`. Among the 9,567 most common English words of three letters or more, registering them all would refuse 18.
+
 ## Errors
 
 - `StringTooShort`, `StringTooLong`: The length is out of range

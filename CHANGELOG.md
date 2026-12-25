@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   configurations and byte lengths.
 - Removed the `char` feature of `hexaurl-validate` and its `validate_char` module.
 
+### Added
+
+- `HexaUrl::skeleton`, which is equal for names that look alike, for refusing a name that is easily
+  taken for another.
+
 ### Fixed
 
 - `decode` with an `S` that does not fit `N` is a compile error instead of a panic.

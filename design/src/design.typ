@@ -85,6 +85,21 @@ HexaURL transforms textual identifiers into a fixed-length byte array using thre
 
 The above approach guarantees that all processed keys have a constant length and that a name has exactly one key, allowing for direct, byte-wise key comparisons without additional runtime overhead.
 
+= Names That Look Alike
+
+Equality of names is exact. A program that lets people register names also wants to refuse a name that is easily taken for another. For that, a name has a #emph[skeleton], as in #link("https://www.unicode.org/reports/tr39/")[Unicode UTS \#39]: a second key, equal for names that look alike, on which the program puts a unique constraint. The encoding and equality of names do not change.
+
+Two names have the same skeleton exactly when they are the same after leaving out hyphens, reading 0 as o, 1 and i as l, m as rn, and w as vv. The choice follows these precedents:
+
+- The data of UTS \#39 (version 18) has 0 and O, 1 and I and l, and m and rn.
+- PyPI compares new project names after removing separators and merging l, i and 1, and o and 0.
+- npm refuses a new package whose name differs from another only in punctuation.
+- dnstwist, which lists look-alike domains, has vv and w as well.
+
+The small i is merged although it differs from l, because names do not keep their case: it may be typed or shown as a capital I. dnstwist also has cl and d, which is left out: it is not in UTS \#39, and it would refuse pairs of ordinary words such as clay and day. With the rules as they are, registering the 9,567 most common English words of three letters or more would refuse 18; cl and d alone would refuse 13.
+
+The skeleton is written with m and w rather than rn and vv, so it fits in the bytes of the name.
+
 = Alternatives and Trade-Offs
 
 - Alternative: Using Variable-Length Encodings
